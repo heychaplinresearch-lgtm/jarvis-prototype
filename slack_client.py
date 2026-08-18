@@ -14,6 +14,17 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from heygen_cms_api import TIER_CMS_TO_UI, TIER_USER_TO_CMS
+
+
+def _tier_display(tier: str | None) -> str:
+    """Return the user-facing plan display name for a raw tier string."""
+    if not tier:
+        return "Unknown plan"
+    # Normalize user-facing name → CMS tier → UI display name
+    cms = TIER_USER_TO_CMS.get(tier.lower(), tier.lower())
+    return TIER_CMS_TO_UI.get(cms, tier.capitalize() + " plan")
+
 
 def _bot_token() -> str:
     raw = os.environ.get("SLACK_BOT_TOKEN", "")
@@ -226,7 +237,9 @@ def _format_ack_fields(action: str, target: str, after: dict[str, Any]) -> list[
     fields = []
     if action in ("quota_grant", "subscription_grant", "credit_top_up"):
         if after.get("tier"):
-            fields.append({"type": "mrkdwn", "text": f"*Tier:*\n`{after['tier']}`"})
+            # Prefer tier_display if the API returned it, otherwise derive from tier
+            tier_label = after.get("tier_display") or TIER_CMS_TO_UI.get(after["tier"], after["tier"])
+            fields.append({"type": "mrkdwn", "text": f"*Plan:*\n`{tier_label}`"})
         if after.get("credits_granted"):
             fields.append({"type": "mrkdwn", "text": f"*Credits granted:*\n`{after['credits_granted']:,}`"})
         if after.get("duration_days"):
@@ -257,7 +270,7 @@ def _format_action_summary(intent: dict[str, Any], before: dict[str, Any]) -> st
         product = intent.get("product", "credits")
         parts = []
         if tier:
-            parts.append(f"tier → *{tier}*")
+            parts.append(f"plan → *{_tier_display(tier)}*")
         if credits:
             parts.append(f"{product} → *{credits:,}*" if isinstance(credits, int) else f"{product} → *{credits}*")
         if days:
@@ -268,7 +281,7 @@ def _format_action_summary(intent: dict[str, Any], before: dict[str, Any]) -> st
     elif action == "create_account":
         tier = intent.get("tier", "?")
         days = intent.get("duration_days", "?")
-        return f"*Create Account* — `{target}` as *{tier}* for *{days}d*"
+        return f"*Create Account* — `{target}` as *{_tier_display(tier)}* for *{days}d*"
 
     elif action == "lookup":
         return f"*Lookup* — `{target}` _(read-only, no changes)_"
@@ -293,7 +306,10 @@ def _build_diff_fields(intent: dict[str, Any], before: dict[str, Any]) -> list[d
         before_parts = []
         for k in ("tier", "api_tier"):
             if before.get(k):
-                before_parts.append(f"{k}: {before[k]}")
+                # Show UI display name, not internal CMS tier name
+                raw = before[k]
+                display = TIER_CMS_TO_UI.get(raw, raw) if k == "tier" else raw
+                before_parts.append(f"{k}: {display}")
         # Summarize quotas
         quotas = before.get("quotas", {})
         if quotas and isinstance(quotas, dict):
@@ -308,7 +324,7 @@ def _build_diff_fields(intent: dict[str, Any], before: dict[str, Any]) -> list[d
 
     after_preview = {}
     if intent.get("tier"):
-        after_preview["tier"] = intent["tier"]
+        after_preview["plan"] = _tier_display(intent["tier"])
     if intent.get("credits"):
         after_preview["credits"] = intent["credits"]
     if intent.get("duration_days"):

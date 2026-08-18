@@ -53,8 +53,8 @@ INTENT_TOOL = {
             },
             "tier": {
                 "type": "string",
-                "enum": ["creator", "pro", "business", "enterprise", "free", None],
-                "description": "Subscription tier",
+                "enum": ["creator", "pro", "team", "business", "enterprise", "free", None],
+                "description": "Subscription tier. 'pro' and 'team' refer to the same plan (HeyGen renamed 'Pro' to 'Team plan').",
             },
             "credits": {
                 "type": "integer",
@@ -98,8 +98,14 @@ Parse Slack utterances into structured intents. Be conservative with confidence 
 if anything is ambiguous (wrong tier, missing email, unclear amount), set needs_clarification=true
 and ask a specific question. Do NOT guess on target_email.
 
+Tier mapping (IMPORTANT — HeyGen has renamed plans):
+- "Pro plan" or "pro" in user speech → set tier="pro" (Jarvis will map this to the "team" CMS tier)
+- "Team plan" or "team" → set tier="team" (same plan, just the newer UI name)
+- Both "pro" and "team" refer to the SAME tier. Do NOT ask for clarification if the user says "Pro plan".
+- Other tiers: "creator", "business", "enterprise", "free"
+
 Legal combinations:
-- quota_grant: credits only valid with tier=creator|pro|business
+- quota_grant: credits only valid with tier=creator|pro|team|business
 - API quota grants use product="api", no tier needed
 - Generative credits use product="generative_credit"
 - Bulk grants: if email list not inline, set needs_clarification asking for CSV
@@ -143,10 +149,10 @@ def _validate_intent(intent: dict[str, Any], utterance: str) -> dict[str, Any]:
         product = intent.get("product", "")
 
         # Credits require a valid tier
-        if credits and tier and tier not in ["creator", "pro", "business"]:
+        if credits and tier and tier not in ["creator", "pro", "team", "business"]:
             intent["needs_clarification"] = True
             intent["clarifying_question"] = (
-                f"Credits can only be granted with creator, pro, or business tiers "
+                f"Credits can only be granted with creator, team (pro), or business tiers "
                 f"(you said '{tier}'). Which tier did you mean?"
             )
             intent["confidence"] = min(intent.get("confidence", 0.5), 0.4)

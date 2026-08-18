@@ -129,7 +129,31 @@ _FEATURE_MAP = {
     "personalized_video": "personalized_video",
 }
 
-VALID_TIERS = {"creator", "pro", "business", "enterprise"}
+VALID_TIERS = {"creator", "pro", "team", "business", "enterprise"}
+
+# HeyGen CMS internal tier → UI display name (what the user sees in the app)
+# The CMS uses "team" internally for what was previously called "Pro" in the UI.
+# HeyGen renamed "Pro" → "Team plan" in the product. Keep both "pro" and "team"
+# as synonyms that both resolve to the "team" CMS tier.
+TIER_CMS_TO_UI: dict[str, str] = {
+    "creator": "Creator plan",
+    "team": "Team plan",
+    "pro": "Team plan",        # legacy alias — "pro" == "team" in CMS
+    "business": "Business plan",
+    "business_plus": "Business plan",
+    "enterprise": "Enterprise plan",
+    "free": "Free plan",
+}
+
+# User-facing name → CMS tier value (normalize before sending to API)
+TIER_USER_TO_CMS: dict[str, str] = {
+    "creator": "creator",
+    "pro": "team",             # "Pro plan" in user speech == "team" in CMS
+    "team": "team",
+    "business": "business",
+    "enterprise": "enterprise",
+    "free": "free",
+}
 
 
 def _normalize_feature(product: str | None) -> str:
@@ -184,14 +208,18 @@ def execute_quota_grant(
     Decision:
       - tier specified → gift_subscription.add (full comp: tier + optional credit bundle)
       - credits only   → gift_quota.add (top-up credits, no plan change)
+
+    Note: "pro" is accepted as a user-facing alias for the "team" CMS tier.
     """
-    has_tier = tier and tier.lower() in VALID_TIERS
+    # Normalize "pro" → "team" before checking VALID_TIERS
+    normalized_tier = TIER_USER_TO_CMS.get(tier.lower(), tier.lower()) if tier else None
+    has_tier = normalized_tier and normalized_tier in VALID_TIERS
     duration_days = duration_days or 30
 
-    if has_tier:
+    if has_tier and normalized_tier:
         return _execute_subscription_grant(
             email=email,
-            tier=tier,
+            tier=normalized_tier,   # pass already-normalized CMS tier
             duration_days=duration_days,
             credits=credits,
             product=product,
@@ -217,6 +245,10 @@ def _execute_subscription_grant(
     Full comp via gift_subscription.add.
     Cancels existing sub, creates new one, bundles quota.
     """
+    # Normalize user-facing tier name to CMS tier value ("pro" → "team")
+    cms_tier = TIER_USER_TO_CMS.get(tier.lower(), tier.lower())
+    ui_tier = TIER_CMS_TO_UI.get(cms_tier, tier)
+
     quotas: dict[str, int] = {}
     if credits:
         feature = _normalize_feature(product)
@@ -224,7 +256,7 @@ def _execute_subscription_grant(
 
     resp = _post("/v1/internal/movio/gift_subscription.add", {
         "email": email,
-        "tier": tier.lower(),
+        "tier": cms_tier,
         "expired_days": duration_days,
         "quotas": quotas,
         "trial": True,
@@ -238,7 +270,8 @@ def _execute_subscription_grant(
         "email": email,
         "granted": True,
         "action": "subscription_grant",
-        "tier": tier,
+        "tier": cms_tier,
+        "tier_display": ui_tier,
         "duration_days": duration_days,
         "space_id": data.get("space_id"),
         "api_sub": data.get("api_sub"),
